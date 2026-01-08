@@ -9,7 +9,12 @@ import argparse
 from typing import List, Dict, Tuple
 import numpy as np
 import pandas as pd
+
+# Fix RuntimeError: Set matplotlib to non-interactive backend BEFORE importing pyplot
+import matplotlib
+matplotlib.use('Agg')  # Prevents tkinter "main thread is not in main loop" error
 import matplotlib.pyplot as plt
+
 import networkx as nx
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -191,8 +196,12 @@ def plot_heatmap(matrix: np.ndarray, xlabels: List[str], ylabels: List[str], tit
     plt.tight_layout()
     
     # Save with high DPI for better quality
-    fig.savefig(outpath, dpi=300, bbox_inches='tight')
-    plt.close(fig)
+    try:
+        fig.savefig(outpath, dpi=300, bbox_inches='tight')
+    except Exception as e:
+        print(f"⚠️ Warning: Could not save heatmap to {outpath}: {e}")
+    finally:
+        plt.close(fig)  # Always close to free memory
 
 def plot_network(edges: List[Tuple[str, str, float]], outpath: str, topk:int=3):
     """
@@ -250,8 +259,12 @@ def plot_network(edges: List[Tuple[str, str, float]], outpath: str, topk:int=3):
     ax.axis("off")
     ax.margins(0.15)  # Add margins for better label visibility
     fig.tight_layout()
-    fig.savefig(outpath, dpi=220)
-    plt.close(fig)
+    try:
+        fig.savefig(outpath, dpi=220)
+    except Exception as e:
+        print(f"⚠️ Warning: Could not save network image to {outpath}: {e}")
+    finally:
+        plt.close(fig)  # Always close to free memory
 
 def classify_relation(score: float, dup_threshold: float=0.90, similar_threshold: float=0.60) -> str:
     if score >= dup_threshold:

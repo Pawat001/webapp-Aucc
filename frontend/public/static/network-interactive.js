@@ -17,6 +17,7 @@ class InteractiveNetwork {
       selectedGenres: new Set(),
       searchTerm: ''
     };
+    this.debounceTimer = null; // For slider debouncing
   }
 
   /**
@@ -174,12 +175,18 @@ class InteractiveNetwork {
   }
 
   /**
-   * Update similarity threshold filter
+   * Update similarity threshold filter (debounced for slider smoothness)
    */
   updateSimilarityThreshold(value) {
-    this.filterState.threshold = parseFloat(value) / 100;
+    const threshold = parseFloat(value) / 100;
     document.getElementById('thresholdValue').textContent = `${value}%`;
-    this.applyFilters();
+    
+    // Debounce filter application for smooth slider UX
+    clearTimeout(this.debounceTimer);
+    this.debounceTimer = setTimeout(() => {
+      this.filterState.threshold = threshold;
+      this.applyFilters();
+    }, 150); // 150ms debounce
   }
 
   /**
@@ -336,6 +343,29 @@ class InteractiveNetwork {
     this.nodes.add(filteredNodes);
 
     console.log(`🔍 Filters applied: ${filteredNodes.length} nodes, ${filteredEdges.length} edges`);
+    
+    // Auto-fit to visible nodes with smooth animation
+    this.autoFitToVisible();
+  }
+
+  /**
+   * Auto-fit network to visible nodes
+   */
+  autoFitToVisible() {
+    if (!this.network) return;
+    
+    setTimeout(() => {
+      try {
+        this.network.fit({
+          animation: {
+            duration: 1000,
+            easingFunction: 'easeInOutQuad'
+          }
+        });
+      } catch (e) {
+        console.warn('Could not fit network view:', e);
+      }
+    }, 100); // Small delay to let DataSet update
   }
 
   /**

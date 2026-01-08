@@ -649,10 +649,13 @@ class NovelSimilarityAnalyzer {
         return '';
       }
       
+      // Get K parameter from currentResults
+      const kValue = this.currentResults?.parameters?.k_neighbors || 10;
+      
       const inputAnalysisHtml = data.analysis_by_input.map((input, inputIndex) => {
-        // Separate initial and remaining similarities
-        const initialSimilarities = input.similarities.slice(0, 10);
-        const remainingSimilarities = input.similarities.slice(10);
+        // Separate initial and remaining similarities using K parameter
+        const initialSimilarities = input.similarities.slice(0, kValue);
+        const remainingSimilarities = input.similarities.slice(kValue);
         const hasMore = remainingSimilarities.length > 0;
         
         // Generate rows for initial 10 items
@@ -725,7 +728,7 @@ class NovelSimilarityAnalyzer {
                   id="toggleBtn-${inputIndex}"
                   class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-6 rounded-lg transition-colors">
                   <i class="fas fa-chevron-down mr-2"></i>
-                  ดูผลลัพธ์เพิ่มเติม (Rank 11-${input.similarities.length})
+                  ดูผลลัพธ์เพิ่มเติม (Rank ${kValue + 1}-${input.similarities.length})
                 </button>
               </div>
             ` : ''}
@@ -999,9 +1002,10 @@ class NovelSimilarityAnalyzer {
           </tr>
         `}).join('');
         
+        const kValue = this.currentResults?.parameters?.k_neighbors || 10;
         detailTable = `
           <div class="mt-6">
-            <h4 class="font-semibold text-gray-800 mb-3">🏆 Top 10 เอกสารที่คล้ายที่สุด</h4>
+            <h4 class="font-semibold text-gray-800 mb-3">🏆 Top ${kValue} เอกสารที่คล้ายที่สุด</h4>
             <div class="overflow-x-auto">
               <table class="w-full border border-gray-200 rounded-lg">
                 <thead class="bg-gray-50">
