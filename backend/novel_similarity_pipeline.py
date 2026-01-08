@@ -57,14 +57,23 @@ def load_database(db_root: str) -> Tuple[List[str], List[str], List[str], List[s
             labels.append(os.path.basename(p))
             genres.append(g)
             
-            # หาชื่อเรื่อง: ถ้าไฟล์อยู่ใน subfolder ใช้ชื่อ subfolder เป็นชื่อเรื่อง
-            rel_path = os.path.relpath(p, gpath)
-            path_parts = rel_path.split(os.sep)
+            # หาชื่อเรื่อง: ดึงจาก parent folder ของไฟล์ (subfolder ใน genre)
+            parent_folder = os.path.dirname(p)  # เช่น "database/Action Novels/Alchemy Emperor..."
             
-            if len(path_parts) > 1:  # ไฟล์อยู่ใน subfolder
-                title = path_parts[0]  # ชื่อโฟลเดอร์แรกคือชื่อเรื่อง
-            else:  # ไฟล์อยู่ใน genre folder โดยตรง
-                title = os.path.splitext(os.path.basename(p))[0]  # ใช้ชื่อไฟล์เป็นชื่อเรื่อง
+            # ถ้าไฟล์อยู่ใน subfolder (ไม่ใช่ genre folder โดยตรง)
+            if parent_folder != gpath:
+                # ดึงชื่อ subfolder (ชื่อเรื่อง)
+                title = os.path.basename(parent_folder)
+            else:
+                # ไฟล์อยู่ใน genre folder โดยตรง ใช้ชื่อไฟล์
+                title = os.path.splitext(os.path.basename(p))[0]
+            
+            # Debug log สำหรับไฟล์แรกของแต่ละ genre
+            if len(titles) == 0 or (len(titles) > 0 and genres[-1] != g):
+                print(f"📚 Genre: {g}")
+                print(f"   File: {os.path.basename(p)}")
+                print(f"   Parent: {parent_folder}")
+                print(f"   Title: {title}")
             
             titles.append(title)
             texts.append(simple_preprocess(read_txt(p)))
@@ -420,10 +429,15 @@ def run_pipeline(db_root: str, input_root: str, out_root: str,
         # Create detailed similarity data for this input (like in the image)
         input_similarities = []
         for j in order:  # Show ALL matches, not just top k_neighbors
+            title_value = db_titles[j]
+            # Debug log for first item
+            if len(input_similarities) == 0:
+                print(f"🔍 DEBUG: First similarity - title='{title_value}', file='{db_labels[j]}'")
+            
             input_similarities.append({
                 "database_file": db_labels[j],
                 "genre": db_genres[j], 
-                "title": db_titles[j],  # เพิ่มชื่อเรื่อง
+                "title": title_value,  # เพิ่มชื่อเรื่อง (folder name)
                 "similarity": round(float(sims[j]) * 100, 2)  # Convert to percentage
             })
         
@@ -466,7 +480,9 @@ def run_pipeline(db_root: str, input_root: str, out_root: str,
         comp_df["genre_top3"] = comp_df["genre_rank_json"].apply(top3)
 
     # Table of per-input per-DB similarities (for heatmap & detailed comparison)
-    sim_df = pd.DataFrame(S, index=in_labels, columns=db_labels)
+    # สร้างชื่อคอลัมน์แบบมีชื่อเรื่อง: "Title - Filename"
+    db_columns_with_title = [f"{db_titles[i]} - {db_labels[i]}" for i in range(len(db_labels))]
+    sim_df = pd.DataFrame(S, index=in_labels, columns=db_columns_with_title)
 
     # 8) Save tables
     comp_csv = os.path.join(out_root, "comparison_table.csv")
@@ -481,7 +497,7 @@ def run_pipeline(db_root: str, input_root: str, out_root: str,
         analysis_by_input.append({
             "input_name": row["input_doc"],
             "input_title": row["input_doc"].replace('.txt', '').replace('_', ' ').title(),
-            "similarities": row["input_similarities"]
+            "similarities": row["input_similarities"]  # ใช้ key "similarities" ให้ตรงกับ frontend
         })
     
     with open(overall_json, "w", encoding="utf-8") as f:
@@ -515,7 +531,11 @@ def run_pipeline(db_root: str, input_root: str, out_root: str,
     lines.append("# Similarity Report\n")
     lines.append("## Per-input top match & relation\n")
     for _, row in comp_df.iterrows():
-        lines.append(f"- {row['input_doc']} ⇒ {row['top_db_doc']} (genre={row['top_genre']}, score={row['top_similarity']:.2f}, relation={row['relation']})")
+        # ดึง title ของ top_db_doc
+        top_db_idx = db_labels.index(row['top_db_doc']) if row['top_db_doc'] in db_labels else -1
+        top_title = db_titles[top_db_idx] if top_db_idx >= 0 else "Unknown"
+        
+        lines.append(f"- {row['input_doc']} ⇒ {row['top_db_doc']} (title={top_title}, genre={row['top_genre']}, score={row['top_similarity']:.2f}, relation={row['relation']})")
         lines.append(f"  Top genres: {row['genre_top3']}")
     lines.append("\n## Overall DB ranking (best match across inputs)\n")
     rank_db = sorted(

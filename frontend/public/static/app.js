@@ -653,6 +653,13 @@ class NovelSimilarityAnalyzer {
       const kValue = this.currentResults?.parameters?.k_neighbors || 10;
       
       const inputAnalysisHtml = data.analysis_by_input.map((input, inputIndex) => {
+        // Debug: log first similarity to check if title exists
+        if (inputIndex === 0 && input.similarities && input.similarities.length > 0) {
+          console.log('🔍 First similarity object:', JSON.stringify(input.similarities[0], null, 2));
+          console.log('🔍 Has title?', input.similarities[0].title);
+          console.log('🔍 Has database_file?', input.similarities[0].database_file);
+        }
+        
         // Separate initial and remaining similarities using K parameter
         const initialSimilarities = input.similarities.slice(0, kValue);
         const remainingSimilarities = input.similarities.slice(kValue);
@@ -662,8 +669,8 @@ class NovelSimilarityAnalyzer {
         const initialRows = initialSimilarities.map(sim => `
           <tr class="hover:bg-gray-50">
             <td class="px-4 py-3 text-sm text-gray-900">
-              <div class="font-medium">${sim.title || 'Unknown Title'}</div>
-              <div class="text-xs text-gray-500">${sim.database_file}</div>
+              <div class="font-medium">${sim.title ? `${sim.title} - ` : ''}${sim.database_file}</div>
+              <div class="text-xs text-gray-500">📖 ${sim.title || 'Unknown Title'}</div>
             </td>
             <td class="px-4 py-3">
               <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
@@ -682,8 +689,8 @@ class NovelSimilarityAnalyzer {
         const remainingRows = remainingSimilarities.map(sim => `
           <tr class="hover:bg-gray-50">
             <td class="px-4 py-3 text-sm text-gray-900">
-              <div class="font-medium">${sim.title || 'Unknown Title'}</div>
-              <div class="text-xs text-gray-500">${sim.database_file}</div>
+              <div class="font-medium">${sim.title ? `${sim.title} - ` : ''}${sim.database_file}</div>
+              <div class="text-xs text-gray-500">📖 ${sim.title || 'Unknown Title'}</div>
             </td>
             <td class="px-4 py-3">
               <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
@@ -763,15 +770,16 @@ class NovelSimilarityAnalyzer {
     let currentInput = null;
     
     lines.forEach(line => {
-      // Match pattern: "- filename ⇒ best_match (genre=..., score=..., relation=...)"
-      const matchLine = line.match(/^- (.+?) ⇒ (.+?) \(genre=(.+?), score=([0-9.]+), relation=(.+?)\)/);
+      // Match pattern: "- filename ⇒ best_match (title=..., genre=..., score=..., relation=...)"
+      const matchLine = line.match(/^- (.+?) ⇒ (.+?) \(title=(.+?), genre=(.+?), score=([0-9.]+), relation=(.+?)\)/);
       if (matchLine) {
         currentInput = {
           inputFile: matchLine[1],
           bestMatch: matchLine[2],
-          genre: matchLine[3],
-          score: parseFloat(matchLine[4]),
-          relation: matchLine[5]
+          bestMatchTitle: matchLine[3],
+          genre: matchLine[4],
+          score: parseFloat(matchLine[5]),
+          relation: matchLine[6]
         };
       }
       
@@ -829,7 +837,8 @@ class NovelSimilarityAnalyzer {
               <div class="font-medium">${match.inputFile}</div>
             </td>
             <td class="px-4 py-3 border border-gray-200 text-sm text-gray-900">
-              <div class="font-medium">${match.bestMatch}</div>
+              <div class="font-medium">${match.bestMatchTitle ? `${match.bestMatchTitle} - ` : ''}${match.bestMatch}</div>
+              ${match.bestMatchTitle ? `<div class="text-xs text-gray-500 mt-1">📖 ${match.bestMatchTitle}</div>` : ''}
             </td>
             <td class="px-4 py-3 border border-gray-200 text-sm text-center">
               <span class="inline-block bg-blue-100 text-blue-800 px-2 py-1 rounded text-xs font-medium">${match.genre}</span>
@@ -972,9 +981,9 @@ class NovelSimilarityAnalyzer {
       let detailTable = '';
       if (dbRank.length > 0) {
         const tableRows = dbRank.slice(0, 10).map((doc, index) => {
-          // Extract folder and chapter info if available
-          const folderName = doc.folder_name || 'N/A';
-          const chapterName = doc.chapter_name || doc.db_doc_short || doc.db_doc;
+          // Extract title (novel name) and chapter filename
+          const novelTitle = doc.title || 'Unknown Title';
+          const chapterFile = doc.db_doc;
           
           return `
           <tr class="${index < 3 ? 'bg-yellow-50' : 'hover:bg-gray-50'}">
@@ -982,12 +991,10 @@ class NovelSimilarityAnalyzer {
               ${index < 3 ? ['🥇', '🥈', '🥉'][index] : `#${index + 1}`}
             </td>
             <td class="px-4 py-3">
-              <div class="font-medium text-gray-900">${chapterName}</div>
-              ${folderName !== 'N/A' && folderName !== chapterName ? `
-                <div class="text-sm text-gray-500 mt-1">
-                  <i class="fas fa-folder-open mr-1"></i>${folderName}
-                </div>
-              ` : ''}
+              <div class="font-medium text-gray-900">${novelTitle} - ${chapterFile}</div>
+              <div class="text-xs text-gray-500 mt-1">
+                <i class="fas fa-book mr-1"></i>📖 ${novelTitle}
+              </div>
             </td>
             <td class="px-4 py-3">
               <span class="px-2 py-1 text-xs rounded-full bg-blue-100 text-blue-800">
@@ -1545,7 +1552,9 @@ class NovelSimilarityAnalyzer {
           const topMatches = matches.slice(0, 5);
           return topMatches.map((match, idx) => {
             const similarity = (match.similarity || 0).toFixed(2);
-            const filename = match.database_file || match.title || 'Unknown';
+            const title = match.title || '';
+            const filename = match.database_file || 'Unknown';
+            const displayName = title ? `${title} - ${filename}` : filename;
             const genre = match.genre || '';
             
             // Color code by similarity
@@ -1556,7 +1565,7 @@ class NovelSimilarityAnalyzer {
             else if (simValue >= 30) colorClass = 'text-yellow-600';
             else colorClass = 'text-green-600';
             
-            return `<div class="mb-1"><b>${idx + 1}. ${filename}</b><br><span class="${colorClass} font-medium">${similarity}%</span> - <span class="text-gray-500 text-sm">${genre}</span></div>`;
+            return `<div class="mb-1"><b>${idx + 1}. ${displayName}</b><br><span class="${colorClass} font-medium">${similarity}%</span> - <span class="text-gray-500 text-sm">${genre}</span></div>`;
           }).join('');
         }
       } catch (e) {
