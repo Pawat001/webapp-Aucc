@@ -234,5 +234,3 @@ pm2 start ecosystem.config.cjs
 ---
 
 **Created with ❤️ using FastAPI, Hono, and pythainlp**
-
-*Last Updated: September 11, 2024*

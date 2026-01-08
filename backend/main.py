@@ -34,8 +34,8 @@ except ImportError:
     THAI_SUPPORT = False
     print("Warning: pythainlp not available. Thai text processing disabled.")
 
-# Import our enhanced similarity pipeline
-from enhanced_pipeline import run_enhanced_pipeline
+# Import original pipeline for stability
+from novel_similarity_pipeline import run_pipeline
 
 app = FastAPI(
     title="Novel Similarity Analyzer API",
@@ -151,7 +151,7 @@ async def root():
 
 @app.post("/api/analyze")
 async def analyze_similarity(
-    input_files: List[UploadFile] = File(default=[], description="Input files to analyze (max 5 files)"),
+    input_files: List[UploadFile] = File(default=[], description="Input files to analyze (max 60 files)"),
     database_file: UploadFile = File(..., description="ZIP file containing database documents"),
     k_neighbors: int = Form(3, description="Number of top neighbors to find"),
     dup_threshold: float = Form(0.90, description="Threshold for duplicate classification"),
@@ -176,8 +176,8 @@ async def analyze_similarity(
     
     try:
         # Validate input files count
-        if len(input_files) > 5:
-            raise HTTPException(status_code=400, detail="Maximum 5 input files allowed")
+        if len(input_files) > 60:
+            raise HTTPException(status_code=400, detail="Maximum 60 input files allowed")
         
         if len(input_files) == 0 and not text_input:
             raise HTTPException(status_code=400, detail="At least one input file or text input is required")
@@ -296,20 +296,42 @@ async def analyze_similarity(
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Failed to extract database ZIP: {str(e)}")
         
-        # Run enhanced similarity analysis pipeline
+        # Run similarity analysis pipeline
         try:
+            print("🚀 Running Novel Similarity Analysis Pipeline...")
             results = await asyncio.to_thread(
-                run_enhanced_pipeline,
+                run_pipeline,
                 db_root=str(db_dir),
                 input_root=str(input_dir),
                 out_root=str(output_dir),
                 k_neighbors=k_neighbors,
                 dup_threshold=dup_threshold,
-                similar_threshold=similar_threshold,
-                max_files_per_genre=10
+                similar_threshold=similar_threshold
             )
+            
+            # Convert to expected format for frontend
+            results_dict = {
+                "comparison_table": results.get("comparison_table"),
+                "similarity_matrix": results.get("similarity_matrix"), 
+                "overall_ranking": results.get("overall_ranking"),
+                "heatmap": results.get("heatmap"),  # Fixed: was "similarity_heatmap"
+                "network": results.get("network"),  # Fixed: was "network_top_matches"
+                "network_data": results.get("network_data"),  # Add interactive network JSON
+                "report": results.get("report"),
+                "threshold_analysis": results.get("threshold_analysis"),
+                "analysis_info": {
+                    "detected_language": "auto",
+                    "thai_support": THAI_SUPPORT,
+                    "total_documents": len(processed_files),
+                    "total_inputs": len(processed_files)
+                }
+            }
+            
+            # Update results variable
+            results = results_dict
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Enhanced analysis pipeline failed: {str(e)}")
+            print(f"❌ Pipeline error: {e}")
+            raise HTTPException(status_code=500, detail=f"Analysis pipeline failed: {str(e)}")
         
         # Prepare response with file URLs and content
         response_data = {
@@ -328,7 +350,10 @@ async def analyze_similarity(
         
         # Add file URLs and content to response
         for key, file_path in results.items():
-            if isinstance(file_path, str) and os.path.exists(file_path):
+            if key == "network_data":
+                # Network data is already JSON dict, pass directly
+                response_data["results"][key] = file_path
+            elif isinstance(file_path, str) and os.path.exists(file_path):
                 file_url = f"/files/session_{session_id}/output/{Path(file_path).name}"
                 response_data["results"][key] = {
                     "url": file_url,

@@ -30,33 +30,47 @@ def simple_preprocess(text: str) -> str:
     text = re.sub(r"\s+", " ", text).strip()
     return text
 
-def load_database(db_root: str) -> Tuple[List[str], List[str], List[str]]:
+def load_database(db_root: str) -> Tuple[List[str], List[str], List[str], List[str]]:
     """
-    Returns: texts, labels(doc names), genres (same length as texts)
-    Expects folder structure ./db/<genre>/**/*.txt (recursive)
+    Returns: texts, labels(doc names), genres, titles (same length as texts)
+    Expects folder structure ./db/<genre>/<title>/*.txt or ./db/<genre>/*.txt
     """
-    texts, labels, genres = [], [], []
+    texts, labels, genres, titles = [], [], [], []
     if not os.path.isdir(db_root):
         raise SystemExit(f"Database folder not found: {db_root}")
     genre_dirs = sorted([d for d in os.listdir(db_root) if os.path.isdir(os.path.join(db_root, d))])
     if not genre_dirs:
         raise SystemExit(f"No genre subfolders inside {db_root}. Expected: {db_root}/<genre>/*.txt")
+    
     for g in genre_dirs:
         gpath = os.path.join(db_root, g)
         # ✅ recursive glob เพื่อให้หาไฟล์ในทุก subfolder
         files = sorted(glob.glob(os.path.join(gpath, "**", "*.txt"), recursive=True))
-        files = files[:10]  # จำกัดแนวละ 10 เรื่อง
+        files = files[:50]  # เพิ่มจำกัดไฟล์ต่อ genre
+        
         for p in files:
             labels.append(os.path.basename(p))
             genres.append(g)
+            
+            # หาชื่อเรื่อง: ถ้าไฟล์อยู่ใน subfolder ใช้ชื่อ subfolder เป็นชื่อเรื่อง
+            rel_path = os.path.relpath(p, gpath)
+            path_parts = rel_path.split(os.sep)
+            
+            if len(path_parts) > 1:  # ไฟล์อยู่ใน subfolder
+                title = path_parts[0]  # ชื่อโฟลเดอร์แรกคือชื่อเรื่อง
+            else:  # ไฟล์อยู่ใน genre folder โดยตรง
+                title = os.path.splitext(os.path.basename(p))[0]  # ใช้ชื่อไฟล์เป็นชื่อเรื่อง
+            
+            titles.append(title)
             texts.append(simple_preprocess(read_txt(p)))
+            
     if not texts:
         raise SystemExit("No .txt files found in the database.")
-    return texts, labels, genres
+    return texts, labels, genres, titles
 
-def load_inputs(input_root: str, max_files: int = 5) -> Tuple[List[str], List[str]]:
+def load_inputs(input_root: str, max_files: int = 60) -> Tuple[List[str], List[str]]:
     """
-    Load 3-5 input files from ./input/*.txt
+    Load input files from ./input/*.txt (up to max_files, default 60)
     """
     if not os.path.isdir(input_root):
         raise SystemExit(f"Input folder not found: {input_root}")
@@ -66,6 +80,7 @@ def load_inputs(input_root: str, max_files: int = 5) -> Tuple[List[str], List[st
     if len(files) < 3:
         print(f"[WARN] Found {len(files)} input files (<3). Proceeding anyway.")
     if len(files) > max_files:
+        print(f"[INFO] Limiting to {max_files} input files (found {len(files)})")
         files = files[:max_files]
     texts = [simple_preprocess(read_txt(p)) for p in files]
     names = [os.path.basename(p) for p in files]
@@ -94,11 +109,47 @@ def annotate_heatmap(ax, im, data):
             ax.text(j, i, f"{data[i, j]:.2f}", ha="center", va="center", 
                    fontsize=fontsize, color=text_color, weight='bold')
 
-def plot_heatmap(matrix: np.ndarray, xlabels: List[str], ylabels: List[str], title: str, outpath: str):
-    # Calculate optimal cell size based on number of items
+def plot_heatmap(matrix: np.ndarray, xlabels: List[str], ylabels: List[str], title: str, outpath: str, max_items: int = 30):
+    """
+    Plot heatmap with automatic limiting for large datasets
+    
+    Args:
+        matrix: Similarity matrix
+        xlabels: Database file labels
+        ylabels: Input file labels
+        title: Plot title
+        outpath: Output path
+        max_items: Maximum items to show (default 30 to prevent unreadable heatmaps)
+    """
     nrows, ncols = len(ylabels), len(xlabels)
     
-    # Minimum cell size of 40px as requested, with scaling for larger matrices
+    # ⚠️ LIMIT heatmap size to prevent unreadable output
+    if nrows > max_items or ncols > max_items:
+        print(f"⚠️  Heatmap limited to top {max_items}×{max_items} items by similarity rank (original: {nrows}×{ncols})")
+        
+        # 🎯 Select TOP matches by SIMILARITY SCORES (not just first N files)
+        # For rows (inputs): keep top N
+        if nrows > max_items:
+            # Calculate average similarity for each input row
+            row_avg_scores = matrix.mean(axis=1)
+            top_row_indices = np.argsort(row_avg_scores)[-max_items:][::-1]  # Top N rows by avg similarity
+            matrix = matrix[top_row_indices, :]
+            ylabels = [ylabels[i] for i in top_row_indices]
+            nrows = len(ylabels)
+        
+        # For columns (database): keep top N by highest similarity
+        if ncols > max_items:
+            # Calculate max similarity for each database column
+            col_max_scores = matrix.max(axis=0)
+            top_col_indices = np.argsort(col_max_scores)[-max_items:][::-1]  # Top N columns by max similarity
+            matrix = matrix[:, top_col_indices]
+            xlabels = [xlabels[i] for i in top_col_indices]
+            ncols = len(xlabels)
+        
+        nrows, ncols = matrix.shape
+        title = f"{title} (Top {max_items}×{max_items} by Similarity Rank)"
+    
+    # Calculate optimal cell size based on number of items
     cell_width = max(0.8, min(1.2, 40/72))  # Convert 40px to inches (72 DPI base)
     cell_height = max(0.6, min(1.0, 40/72))
     
@@ -210,6 +261,100 @@ def classify_relation(score: float, dup_threshold: float=0.90, similar_threshold
     else:
         return "different"
 
+def generate_network_json(edges: List[Tuple[str, str, float]], 
+                          db_labels: List[str], 
+                          db_genres: List[str], 
+                          db_titles: List[str],
+                          in_labels: List[str]) -> dict:
+    """
+    Generate JSON data for interactive network visualization with Vis.js
+    Returns: {nodes: [...], edges: [...]}
+    """
+    nodes = []
+    edges_data = []
+    
+    # Create lookup for database info
+    db_info = {}
+    for i, label in enumerate(db_labels):
+        db_info[label] = {
+            "genre": db_genres[i],
+            "title": db_titles[i]
+        }
+    
+    # Add input nodes (blue, square shape)
+    for in_label in in_labels:
+        nodes.append({
+            "id": f"input_{in_label}",
+            "label": in_label.replace('.txt', ''),
+            "group": "input",
+            "title": f"Input File: {in_label}",
+            "shape": "box",
+            "color": {
+                "background": "#3B82F6",
+                "border": "#1E40AF",
+                "highlight": {
+                    "background": "#60A5FA",
+                    "border": "#1E3A8A"
+                }
+            }
+        })
+    
+    # Track unique database nodes
+    db_nodes_set = set()
+    for source, target, weight in edges:
+        db_nodes_set.add(target)
+    
+    # Add database nodes (colored by genre)
+    genre_colors = {
+        "Novel": {"bg": "#10B981", "border": "#059669"},
+        "Action": {"bg": "#EF4444", "border": "#DC2626"},
+        "Romance": {"bg": "#EC4899", "border": "#DB2777"},
+        "Horror": {"bg": "#8B5CF6", "border": "#7C3AED"},
+        "Adventure": {"bg": "#F59E0B", "border": "#D97706"},
+        "default": {"bg": "#6B7280", "border": "#4B5563"}
+    }
+    
+    for db_label in db_nodes_set:
+        info = db_info.get(db_label, {"genre": "Unknown", "title": db_label})
+        genre = info["genre"]
+        color = genre_colors.get(genre, genre_colors["default"])
+        
+        nodes.append({
+            "id": f"db_{db_label}",
+            "label": info["title"][:30] + ('...' if len(info["title"]) > 30 else ''),
+            "group": genre,
+            "title": f"Database: {db_label}<br>Genre: {genre}<br>Title: {info['title']}",
+            "shape": "dot",
+            "color": {
+                "background": color["bg"],
+                "border": color["border"],
+                "highlight": {
+                    "background": color["bg"],
+                    "border": color["border"]
+                }
+            }
+        })
+    
+    # Add edges with similarity scores
+    for source, target, weight in edges:
+        edges_data.append({
+            "from": f"input_{source}",
+            "to": f"db_{target}",
+            "value": float(weight),  # Edge thickness
+            "title": f"Similarity: {weight*100:.2f}%",
+            "color": {
+                "color": "#94A3B8" if weight < 0.5 else "#F59E0B" if weight < 0.8 else "#EF4444",
+                "opacity": 0.6
+            },
+            "width": 1 + weight * 4  # Width based on similarity
+        })
+    
+    return {
+        "nodes": nodes,
+        "edges": edges_data,
+        "genres": list(set(db_genres))
+    }
+
 # ---------------------------
 # Core pipeline
 # ---------------------------
@@ -221,10 +366,10 @@ def run_pipeline(db_root: str, input_root: str, out_root: str,
     os.makedirs(out_root, exist_ok=True)
 
     # 1) Load database
-    db_texts, db_labels, db_genres = load_database(db_root)
+    db_texts, db_labels, db_genres, db_titles = load_database(db_root)
 
-    # 2) Load inputs (3–5 files preferred)
-    in_texts, in_labels = load_inputs(input_root, max_files=5)
+    # 2) Load inputs (up to 60 files)
+    in_texts, in_labels = load_inputs(input_root, max_files=60)
 
     # 3) Vectorize (fit on database to form the "knowledge base")
     vec = make_vectorizer()
@@ -259,8 +404,19 @@ def run_pipeline(db_root: str, input_root: str, out_root: str,
             key=lambda x: x[2], reverse=True
         )
 
+        # Create detailed similarity data for this input (like in the image)
+        input_similarities = []
+        for j in order:  # Show ALL matches, not just top k_neighbors
+            input_similarities.append({
+                "database_file": db_labels[j],
+                "genre": db_genres[j], 
+                "title": db_titles[j],  # เพิ่มชื่อเรื่อง
+                "similarity": round(float(sims[j]) * 100, 2)  # Convert to percentage
+            })
+        
         rows.append({
             "input_doc": in_name,
+            "input_similarities": input_similarities,
             "top_db_doc": top_db,
             "top_genre": top_genre,
             "top_similarity": round(top_score, 4),
@@ -271,8 +427,8 @@ def run_pipeline(db_root: str, input_root: str, out_root: str,
     # 6) Overall rankings
     # 6.1 Which DB story is most similar (best match) across all inputs?
     best_by_db = S.max(axis=0)  # (N_db,)
-    db_overall_rank = sorted([(db_labels[j], db_genres[j], float(best_by_db[j]))],
-                             key=lambda x: x[2], reverse=True)
+    db_overall_rank = sorted([(db_labels[j], db_genres[j], db_titles[j], float(best_by_db[j])) for j in range(len(db_labels))],
+                             key=lambda x: x[3], reverse=True)
     # 6.2 Which genres overlap most (by mean/max across inputs)?
     genre_overlap = {}
     for g in sorted(set(db_genres)):
@@ -306,11 +462,21 @@ def run_pipeline(db_root: str, input_root: str, out_root: str,
 
     comp_df.to_csv(comp_csv, index=False, encoding="utf-8-sig")
     sim_df.to_csv(sim_csv, encoding="utf-8-sig")
+    # Create analysis_by_input structure (like in the image)
+    analysis_by_input = []
+    for row in rows:
+        analysis_by_input.append({
+            "input_name": row["input_doc"],
+            "input_title": row["input_doc"].replace('.txt', '').replace('_', ' ').title(),
+            "similarities": row["input_similarities"]
+        })
+    
     with open(overall_json, "w", encoding="utf-8") as f:
         json.dump({
+            "analysis_by_input": analysis_by_input,
             "db_overall_rank_desc": "DB doc with highest similarity to any input (descending)",
             "db_overall_rank": sorted(
-                [{"db_doc": db_labels[j], "genre": db_genres[j], "best_similarity": float(best_by_db[j])}
+                [{"db_doc": db_labels[j], "genre": db_genres[j], "title": db_titles[j], "best_similarity": float(best_by_db[j])}
                  for j in range(len(db_labels))],
                 key=lambda d: d["best_similarity"], reverse=True
             ),
@@ -326,6 +492,9 @@ def run_pipeline(db_root: str, input_root: str, out_root: str,
 
     network_path = os.path.join(out_root, "network_top_matches.png")
     plot_network(edges, network_path, topk=k_neighbors)
+    
+    # 9b) Generate interactive network data (JSON)
+    network_json = generate_network_json(edges, db_labels, db_genres, db_titles, in_labels)
 
     # 10) Brief text report
     report_path = os.path.join(out_root, "report.txt")
@@ -337,17 +506,21 @@ def run_pipeline(db_root: str, input_root: str, out_root: str,
         lines.append(f"  Top genres: {row['genre_top3']}")
     lines.append("\n## Overall DB ranking (best match across inputs)\n")
     rank_db = sorted(
-        [{"db_doc": db_labels[j], "genre": db_genres[j], "best_similarity": float(best_by_db[j])}
+        [{"db_doc": db_labels[j], "genre": db_genres[j], "title": db_titles[j], "best_similarity": float(best_by_db[j])}
          for j in range(len(db_labels))],
         key=lambda d: d["best_similarity"], reverse=True
     )
     for d in rank_db[:10]:
-        lines.append(f"- {d['db_doc']} (genre={d['genre']}): {d['best_similarity']:.2f}")
+        lines.append(f"- {d['db_doc']} (title={d['title']}, genre={d['genre']}): {d['best_similarity']:.2f}")
     lines.append("\n## Overall Genre overlap ranking\n")
     for g, m, mx in genre_rank_overall:
         lines.append(f"- {g}: max={mx:.2f}, mean={m:.2f}")
     with open(report_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
+
+    # Check if threshold_analysis.csv exists (from evaluation_pipeline)
+    threshold_csv = os.path.join(out_root, "threshold_analysis.csv")
+    threshold_result = threshold_csv if os.path.exists(threshold_csv) else None
 
     return {
         "comparison_table": comp_csv,
@@ -355,7 +528,9 @@ def run_pipeline(db_root: str, input_root: str, out_root: str,
         "overall_ranking": overall_json,
         "heatmap": heatmap_path,
         "network": network_path,
-        "report": report_path
+        "network_data": network_json,  # Add interactive network data
+        "report": report_path,
+        "threshold_analysis": threshold_result
     }
 
 def main():
